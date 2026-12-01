@@ -2,3 +2,6 @@
 vcalc
 test_vcalc
 *.log
+
+doc/
+functional_tests
