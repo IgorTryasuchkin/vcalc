@@ -167,6 +167,4 @@ make clean
 2026-12-01 14:03:31 [NONCRITICAL] Session error: client closed connection
 ```
 
-## Лицензия
 
-Учебный проект, лицензия не указана.
