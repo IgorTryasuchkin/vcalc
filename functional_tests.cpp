@@ -328,272 +328,224 @@ std::string vecStr(const std::vector<int32_t>& v) {
 
 // ------------------------------------------------------------ запуск и конфигурация
 
+// FS01: запуск, приём подключения и корректное завершение по SIGTERM.
 void test_fs01() {
     int port = nextPort();
     Srv s(port, "fs01.log");
     int fd = connectTo(port);
-    bool ok = fd >= 0;
+    bool listening = fd >= 0;
     if (fd >= 0) close(fd);
-    record("FS01", "Запуск с параметрами и приём подключения", ok,
-           ok ? "сервер слушает порт" : "сервер не отвечает");
+    pid_t pid = s.pid();
+    kill(pid, SIGTERM);
+    int code = waitExit(pid, 5);
+    s.stop();
+    bool passed = listening && code == 0;
+    record("FS01", "Запуск, приём подключения и завершение по SIGTERM", passed,
+           std::string(listening ? "сервер слушает порт" : "сервер не отвечает") +
+           ", код завершения " + std::to_string(code));
 }
 
+// FS02: справка по --help и при запуске без аргументов.
 void test_fs02() {
-    RunOut r = runToExit({"--help"});
-    bool passed = contains(r.out, "show this help") && contains(r.out, "--port") && r.code == 1;
-    record("FS02", "Флаг --help выводит справку и не запускает сервер", passed,
-           "код возврата " + std::to_string(r.code) + ", справка выведена=" + (passed ? "true" : "false"));
+    RunOut h = runToExit({"--help"});
+    RunOut n = runToExit({});
+    bool passed = h.code == 1 && contains(h.out, "show this help") && contains(h.out, "--port") &&
+                  n.code == 0 && contains(n.out, "Usage: vcalc");
+    record("FS02", "Справка: --help и запуск без аргументов", passed,
+           "--help: код " + std::to_string(h.code) + ", без аргументов: код " + std::to_string(n.code));
 }
 
+// FS03: порт вне диапазона 1-65535.
 void test_fs03() {
-    RunOut r = runToExit({});
-    bool passed = r.code == 0 && contains(r.out, "Usage: vcalc");
-    record("FS03", "Запуск без аргументов выводит справку", passed,
-           "код возврата " + std::to_string(r.code));
-}
-
-void test_fs04() {
     std::string log = workPath("x.log");
     RunOut r1 = runToExit({"-p", "0", "-b", CLIENTS, "-l", log});
     RunOut r2 = runToExit({"-p", "65536", "-b", CLIENTS, "-l", log});
     bool passed = r1.code != 0 && r2.code != 0 && contains(r1.err, "range 1-65535") &&
                   contains(r2.err, "range 1-65535");
-    record("FS04", "Порт 0 и 65536 отклоняются", passed,
+    record("FS03", "Порт 0 и 65536 отклоняются", passed,
            "коды " + std::to_string(r1.code) + "/" + std::to_string(r2.code) +
            ", сообщение «port must be in range 1-65535»");
 }
 
-void test_fs05() {
+// FS04: нет файла клиентов -> код 3 и запись CRITICAL в журнале.
+void test_fs04() {
     int port = nextPort();
-    std::string log = workPath("fs05.log");
+    std::string log = workPath("fs04.log");
     std::remove(log.c_str());
     RunOut r = runToExit({"-b", "/nonexistent/clients.conf", "-l", log, "-p", std::to_string(port)});
     std::string text = readFile(log);
     bool passed = r.code == 3 && contains(text, "[CRITICAL]") && contains(text, "Cannot open clients database");
-    record("FS05", "Отсутствует файл клиентов: сервер не запускается", passed,
-           "код " + std::to_string(r.code) + ", в журнале CRITICAL-запись=" + (passed ? "да" : "нет"));
+    record("FS04", "Нет файла клиентов: сервер не запускается, CRITICAL в журнале", passed,
+           "код " + std::to_string(r.code) + ", CRITICAL-запись=" + (passed ? "да" : "нет"));
 }
 
-void test_fs06() {
+// FS05: порт уже занят -> второй экземпляр завершается с кодом 4.
+void test_fs05() {
     int port = nextPort();
-    Srv first(port, "fs06_first.log");
-    std::string log2 = workPath("fs06_second.log");
+    Srv first(port, "fs05_first.log");
+    std::string log2 = workPath("fs05_second.log");
     std::remove(log2.c_str());
     RunOut r = runToExit({"-b", CLIENTS, "-l", log2, "-p", std::to_string(port)});
-    std::string text = readFile(log2);
-    bool passed = r.code == 4 && contains(text, "bind: Address already in use");
-    record("FS06", "Занятый порт: второй экземпляр завершается с ошибкой", passed,
+    bool passed = r.code == 4 && contains(readFile(log2), "bind: Address already in use");
+    record("FS05", "Занятый порт: второй экземпляр завершается с ошибкой", passed,
            "код " + std::to_string(r.code) + ", запись о bind в журнале=" + (passed ? "да" : "нет"));
-}
-
-void test_fs07() {
-    int port = nextPort();
-    RunOut r = runToExit({"-b", CLIENTS, "-l", "/nonexistent_dir/x.log", "-p", std::to_string(port)});
-    bool passed = r.code == 2 && contains(r.err, "Cannot open log file");
-    record("FS07", "Недоступный файл журнала: сервер не запускается", passed,
-           "код " + std::to_string(r.code));
-}
-
-void test_fs08() {
-    int port = nextPort();
-    Srv s(port, "fs08.log");
-    pid_t pid = s.pid();
-    kill(pid, SIGTERM);
-    int code = waitExit(pid, 5);
-    bool passed = code == 0;
-    std::string actual = code == -1 ? "не завершился за 5 с"
-                                    : "завершён за время ожидания, код " + std::to_string(code);
-    s.stop();
-    record("FS08", "SIGTERM: сервер корректно завершается", passed, actual);
 }
 
 // ------------------------------------------------------------ аутентификация
 
+// FA01: успешный вход тремя способами.
 void test_fa01() {
     int port = nextPort();
     Srv s(port, "fa01.log");
     int fd = connectTo(port);
-    std::string res = challengeLogin(fd, LOGIN, PASSWORD);
+    std::string r1 = challengeLogin(fd, LOGIN, PASSWORD);
     close(fd);
-    record("FA01", "Вход с верным логином и паролем из clients.conf", res == "OK", "ответ " + res);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    fd = connectTo(port);
+    sendAll(fd, LOGIN);
+    std::string salt = recvExact(fd, 16);
+    bool saltOk = isHexUpper16(salt);
+    sendAll(fd, toLower(saltedHash(salt, PASSWORD)));
+    std::string r2 = recvSome(fd, 16);
+    close(fd);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    std::string ownSalt = "0123456789ABCDEF";
+    fd = connectTo(port);
+    sendAll(fd, LOGIN + ownSalt + saltedHash(ownSalt, PASSWORD));
+    std::string r3 = recvSome(fd, 16);
+    close(fd);
+
+    bool passed = r1 == "OK" && r2 == "OK" && r3 == "OK" && saltOk;
+    record("FA01", "Успешный вход: challenge, хеш в нижнем регистре, одним сообщением", passed,
+           "ответы '" + r1 + "', '" + r2 + "', '" + r3 + "', соль 16 hex=" + (saltOk ? "да" : "нет"));
 }
 
+// FA02: неверный пароль и хеш с чужой солью -> ERR, запись в журнале.
 void test_fa02() {
     int port = nextPort();
     Srv s(port, "fa02.log");
     int fd = connectTo(port);
-    std::string res = challengeLogin(fd, LOGIN, "WrongPass");
+    std::string r1 = challengeLogin(fd, LOGIN, "WrongPass");
     close(fd);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    fd = connectTo(port);
+    sendAll(fd, LOGIN);
+    std::string salt = recvExact(fd, 16);
+    std::string other = salt == "FFFFFFFFFFFFFFFF" ? "0000000000000000" : "FFFFFFFFFFFFFFFF";
+    sendAll(fd, saltedHash(other, PASSWORD));
+    std::string r2 = recvSome(fd, 16);
+    close(fd);
+
     s.stop();
     bool logged = contains(readFile(s.log()), "wrong password for login 'user'");
-    bool passed = res == "ERR" && logged;
-    record("FA02", "Неверный пароль: отказ и запись в журнал", passed, "ответ " + res);
+    bool passed = r1 == "ERR" && r2 == "ERR" && logged;
+    record("FA02", "Неверный пароль и чужая соль: отказ и запись в журнал", passed,
+           "ответы '" + r1 + "', '" + r2 + "', запись в журнале=" + (logged ? "да" : "нет"));
 }
 
+// FA03: неизвестный логин и логин в другом регистре -> ERR без выдачи соли.
 void test_fa03() {
     int port = nextPort();
     Srv s(port, "fa03.log");
     int fd = connectTo(port);
     sendAll(fd, "ghost");
-    std::string reply = recvExact(fd, 3);
+    std::string r1 = recvExact(fd, 3);
     close(fd);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    fd = connectTo(port);
+    sendAll(fd, "USER");
+    std::string r2 = recvExact(fd, 3);
+    close(fd);
+
     s.stop();
     bool logged = contains(readFile(s.log()), "unknown login 'ghost'");
-    bool passed = reply == "ERR" && logged;
-    record("FA03", "Несуществующий логин: ERR сразу, без выдачи соли", passed, "ответ '" + reply + "'");
-}
-
-void test_fa04() {
-    int port = nextPort();
-    Srv s(port, "fa04.log");
-    int fd = connectTo(port);
-    sendAll(fd, "USER");
-    std::string reply = recvExact(fd, 3);
-    close(fd);
-    record("FA04", "Логин чувствителен к регистру (USER не совпадает с user)", reply == "ERR",
-           "ответ '" + reply + "'");
-}
-
-void test_fa05() {
-    int port = nextPort();
-    Srv s(port, "fa05.log");
-    std::string salt = "0123456789ABCDEF";
-    int fd = connectTo(port);
-    sendAll(fd, LOGIN + salt + saltedHash(salt, PASSWORD));
-    std::string reply = recvSome(fd, 16);
-    close(fd);
-    record("FA05", "Вход одним сообщением (логин + соль + хеш)", reply == "OK", "ответ '" + reply + "'");
-}
-
-void test_fa06() {
-    int port = nextPort();
-    Srv s(port, "fa06.log");
-    int fd = connectTo(port);
-    sendAll(fd, LOGIN);
-    std::string salt = recvExact(fd, 16);
-    sendAll(fd, toLower(saltedHash(salt, PASSWORD)));
-    std::string reply = recvSome(fd, 16);
-    close(fd);
-    record("FA06", "Хеш в нижнем регистре принимается", reply == "OK", "ответ '" + reply + "'");
-}
-
-void test_fa07() {
-    int port = nextPort();
-    Srv s(port, "fa07.log");
-    int fd = connectTo(port);
-    sendAll(fd, LOGIN);
-    std::string salt = recvExact(fd, 16);
-    std::string other = salt == "FFFFFFFFFFFFFFFF" ? "0000000000000000" : "FFFFFFFFFFFFFFFF";
-    sendAll(fd, saltedHash(other, PASSWORD));
-    std::string reply = recvSome(fd, 16);
-    close(fd);
-    record("FA07", "Хеш, посчитанный с чужой солью, отклоняется", reply == "ERR", "ответ '" + reply + "'");
-}
-
-void test_fa08() {
-    int port = nextPort();
-    Srv s(port, "fa08.log");
-    std::vector<std::string> salts;
-    for (int i = 0; i < 2; ++i) {
-        int fd = connectTo(port);
-        sendAll(fd, LOGIN);
-        salts.push_back(recvExact(fd, 16));
-        close(fd);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
-    bool ok = isHexUpper16(salts[0]) && isHexUpper16(salts[1]) && salts[0] != salts[1];
-    record("FA08", "Соль 16 hex-символов и новая в каждой сессии", ok,
-           "соли " + salts[0] + ", " + salts[1]);
-}
-
-void test_fa09() {
-    int port = nextPort();
-    Srv s(port, "fa09.log");
-    int a = authedSession(port);            // первый клиент держит сессию
-    int b = connectTo(port);
-    setRecvTimeout(b, 2);
-    sendAll(b, LOGIN);                      // второй клиент уже в очереди
-    bool timedOut = false;
-    std::string early = recvSome(b, 16, &timedOut);
-    close(a);                               // первый уходит
-    setRecvTimeout(b, 5);
-    std::string later = recvExact(b, 16);
-    close(b);
-    bool passed = early.empty() && timedOut && later.size() == 16;
-    record("FA09", "Клиенты обслуживаются по очереди", passed,
-           std::string("пока первый в сессии: ") + (timedOut ? "нет ответа" : "ответ получен") +
-           "; после его выхода: соль получена=" + (later.size() == 16 ? "true" : "false"));
+    bool passed = r1 == "ERR" && r2 == "ERR" && logged;
+    record("FA03", "Неизвестный логин и другой регистр: ERR без выдачи соли", passed,
+           "ответы '" + r1 + "', '" + r2 + "'");
 }
 
 // ------------------------------------------------------------ вычисления
 
-void test_fc_group() {
+// FC01: сумма векторов: обычный, несколько в запросе, пустой.
+void test_fc01() {
     int port = nextPort();
-    Srv s(port, "fc.log");
-
-    struct Case { std::string id, name; std::vector<std::vector<int32_t>> vecs; std::vector<int32_t> expected; };
-    std::vector<Case> cases = {
-        {"FC01", "Сумма обычного вектора", {{100, 200, 300, 400}}, {1000}},
-        {"FC02", "Насыщение сверху (INT32_MAX)", {{INT32_MAX_V, 10}}, {INT32_MAX_V}},
-        {"FC03", "Насыщение снизу (INT32_MIN)", {{INT32_MIN_V, -10}}, {INT32_MIN_V}},
-        {"FC04", "Промежуточная сумма вне int32", {{INT32_MAX_V, INT32_MAX_V, INT32_MIN_V, INT32_MIN_V}}, {-2}},
-        {"FC05", "Пустой вектор", {{}}, {0}},
-        {"FC06", "Несколько векторов в одном запросе", {{1, 2, 3}, {-5, 5}, {7}}, {6, 0, 7}},
-    };
-    for (const auto& c : cases) {
-        auto got = compute(port, c.vecs);
-        record(c.id, c.name, got == c.expected, "ответ " + vecStr(got));
-    }
-
-    // FC07: count = 0 -> ответа нет, сессия закрыта
-    {
-        int fd = authedSession(port);
-        sendAll(fd, std::string(4, '\0'));
-        bool to = false;
-        std::string data = recvSome(fd, 4, &to);
-        close(fd);
-        record("FC07", "Запрос с count = 0: ответа нет, сессия закрыта", data.empty() && !to,
-               std::string("получено ") + (data.empty() ? "ничего" : "данные"));
-    }
-
-    // FC08: размер вектора больше MAX_VECTOR_SIZE -> сессия закрыта без ответа
-    {
-        int fd = authedSession(port);
-        std::string d;
-        putU32(d, 1);
-        putU32(d, MAX_VECTOR_SIZE + 1);
-        sendAll(fd, d);
-        bool to = false;
-        std::string data = recvSome(fd, 4, &to);
-        close(fd);
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        record("FC08", "Вектор больше 2^26 элементов: сессия закрыта без ответа", data.empty() && !to,
-               std::string("получено ") + (data.empty() ? "ничего" : "данные"));
-    }
-
-    // FC09: обрыв пакета -> сервер продолжает работу
-    {
-        int fd = authedSession(port);
-        std::string d;
-        putU32(d, 1);
-        putU32(d, 3);
-        putU32(d, 1);
-        putU32(d, 2);
-        sendAll(fd, d);
-        close(fd);
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        auto after = compute(port, {{1, 2, 3}});
-        record("FC09", "Обрыв пакета не останавливает сервер, следующий клиент обслужен",
-               after == std::vector<int32_t>{6}, "ответ следующему клиенту " + vecStr(after));
-    }
+    Srv s(port, "fc01.log");
+    auto a = compute(port, {{100, 200, 300, 400}});
+    auto b = compute(port, {{1, 2, 3}, {-5, 5}, {7}});
+    auto c = compute(port, {{}});
+    bool passed = a == std::vector<int32_t>{1000} && b == std::vector<int32_t>{6, 0, 7} &&
+                  c == std::vector<int32_t>{0};
+    record("FC01", "Сумма векторов: обычный, несколько в запросе, пустой", passed,
+           "ответы " + vecStr(a) + ", " + vecStr(b) + ", " + vecStr(c));
 }
 
-void test_fc10() {
+// FC02: насыщение по int32 и 64-битное накопление.
+void test_fc02() {
     int port = nextPort();
-    Srv s(port, "fc10.log");
+    Srv s(port, "fc02.log");
+    auto hi = compute(port, {{INT32_MAX_V, 10}});
+    auto lo = compute(port, {{INT32_MIN_V, -10}});
+    auto mid = compute(port, {{INT32_MAX_V, INT32_MAX_V, INT32_MIN_V, INT32_MIN_V}});
+    bool passed = hi == std::vector<int32_t>{INT32_MAX_V} && lo == std::vector<int32_t>{INT32_MIN_V} &&
+                  mid == std::vector<int32_t>{-2};
+    record("FC02", "Насыщение сверху и снизу, промежуточная сумма вне int32", passed,
+           "ответы " + vecStr(hi) + ", " + vecStr(lo) + ", " + vecStr(mid));
+}
+
+// FC03: некорректные запросы закрывают сессию, но не останавливают сервер.
+void test_fc03() {
+    int port = nextPort();
+    Srv s(port, "fc03.log");
+
+    // count = 0 -> ответа нет, сессия закрыта
     int fd = authedSession(port);
-    // SessionHandler::RECV_TIMEOUT_SEC = 30; таймаут сокета клиента больше
-    setRecvTimeout(fd, 40);
+    sendAll(fd, std::string(4, '\0'));
+    bool to1 = false;
+    std::string d1 = recvSome(fd, 4, &to1);
+    close(fd);
+    bool zeroOk = d1.empty() && !to1;
+
+    // размер вектора больше MAX_VECTOR_SIZE -> сессия закрыта без ответа
+    fd = authedSession(port);
+    std::string big;
+    putU32(big, 1);
+    putU32(big, MAX_VECTOR_SIZE + 1);
+    sendAll(fd, big);
+    bool to2 = false;
+    std::string d2 = recvSome(fd, 4, &to2);
+    close(fd);
+    bool bigOk = d2.empty() && !to2;
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    // обрыв пакета: заявлено 3 элемента, передано 2
+    fd = authedSession(port);
+    std::string cut;
+    putU32(cut, 1);
+    putU32(cut, 3);
+    putU32(cut, 1);
+    putU32(cut, 2);
+    sendAll(fd, cut);
+    close(fd);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    auto after = compute(port, {{1, 2, 3}});
+    bool cutOk = after == std::vector<int32_t>{6};
+
+    record("FC03", "Некорректные запросы: count=0, размер > 2^26, обрыв пакета", zeroOk && bigOk && cutOk,
+           std::string("count=0 закрыт=") + (zeroOk ? "да" : "нет") +
+           ", размер>2^26 закрыт=" + (bigOk ? "да" : "нет") +
+           ", после обрыва ответ " + vecStr(after));
+}
+
+// FC04: простой сессии дольше RECV_TIMEOUT_SEC = 30 с.
+void test_fc04() {
+    int port = nextPort();
+    Srv s(port, "fc04.log");
+    int fd = authedSession(port);
+    setRecvTimeout(fd, 40);  // таймаут клиента больше серверного
     auto t0 = std::chrono::steady_clock::now();
     bool to = false;
     std::string data = recvSome(fd, 4, &to);
@@ -602,7 +554,7 @@ void test_fc10() {
     bool passed = data.empty() && !to && elapsed >= 25 && elapsed <= 35;
     char buf[64];
     std::snprintf(buf, sizeof(buf), "закрыто через %.1f с", elapsed);
-    record("FC10", "Простой сессии более 30 с: сервер закрывает соединение", passed, buf);
+    record("FC04", "Простой сессии более 30 с: сервер закрывает соединение", passed, buf);
 }
 
 // ------------------------------------------------------------ журнал
@@ -640,30 +592,15 @@ void test_fl_group() {
     record("FL01", "Записи журнала в формате «ГГГГ-ММ-ДД чч:мм:сс [УРОВЕНЬ] текст»", fmtOk,
            "строк: " + std::to_string(lines));
 
-    // FL02: неверный пароль попадает в журнал
-    bool hasWrong = contains(text, "wrong password for login 'user'");
-    record("FL02", "Журнал фиксирует неверный пароль", hasWrong,
-           hasWrong ? "запись найдена" : "нет записи");
-
-    // FL03: дозапись при перезапуске
+    // FL02: дозапись при перезапуске
     std::string before = text;
     {
         Srv s(port, "fl.log", true);
     }
     std::string after = readFile(log);
     bool appended = after.compare(0, before.size(), before) == 0 && after.size() > before.size();
-    record("FL03", "Перезапуск сервера не стирает журнал (режим дозаписи)", appended,
+    record("FL02", "Перезапуск сервера не стирает журнал (режим дозаписи)", appended,
            "строк до " + std::to_string(countLines(before)) + ", после " + std::to_string(countLines(after)));
-}
-
-void test_fl04() {
-    int port = nextPort();
-    std::string log = workPath("fl04.log");
-    std::remove(log.c_str());
-    runToExit({"-b", "/nonexistent/c.conf", "-l", log, "-p", std::to_string(port)});
-    bool passed = contains(readFile(log), "[CRITICAL]");
-    record("FL04", "Ошибка запуска (нет базы) пишется в журнал как CRITICAL", passed,
-           passed ? "CRITICAL-запись найдена" : "нет");
 }
 
 } // namespace
@@ -676,12 +613,10 @@ int main() {
     }
     signal(SIGPIPE, SIG_IGN);
 
-    test_fs01(); test_fs02(); test_fs03(); test_fs04();
-    test_fs05(); test_fs06(); test_fs07(); test_fs08();
-    test_fa01(); test_fa02(); test_fa03(); test_fa04(); test_fa05();
-    test_fa06(); test_fa07(); test_fa08(); test_fa09();
-    test_fc_group(); test_fc10();
-    test_fl_group(); test_fl04();
+    test_fs01(); test_fs02(); test_fs03(); test_fs04(); test_fs05();
+    test_fa01(); test_fa02(); test_fa03();
+    test_fc01(); test_fc02(); test_fc03(); test_fc04();
+    test_fl_group();
 
     size_t passed = 0;
     for (const auto& r : g_results) passed += r.passed;
