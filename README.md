@@ -128,8 +128,7 @@ make pdf     # PDF в doc/latex/refman.pdf (нужен LaTeX)
 | Файл | Назначение |
 |---|---|
 | `main.cpp` | Точка входа: разбор параметров, загрузка базы, запуск сервера |
-| `UserInterface.*` | Разбор командной строки (Boost.Program_options) |
-| `ServerConfig.h` | Параметры запуска |
+| `UserInterface.*` | Разбор командной строки (Boost.Program_options) и хранение параметров запуска |
 | `NetworkServer.*` | Слушающий TCP-сокет и приём соединений |
 | `SessionHandler.*` | Протокол одной сессии: вход и вычисления |
 | `ClientBase.*` | База клиентов |

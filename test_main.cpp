@@ -1,7 +1,7 @@
 // Модульные тесты проекта vcalc (C++17, стандартная библиотека)
 // Сборка и запуск: make test
 // Тестируются модули: Calculator, sha256, Authenticator, ClientBase,
-// DataSerializer, Logger, UserInterface/ServerConfig.
+// DataSerializer, Logger, UserInterface.
 // Сетевые модули (NetworkServer, SessionHandler) и main.cpp модульными тестами
 // не покрываются: им требуются сокеты и клиент.
 #include <algorithm>
@@ -26,7 +26,6 @@
 #include "ClientBase.h"
 #include "DataSerializer.h"
 #include "Logger.h"
-#include "ServerConfig.h"
 #include "UserInterface.h"
 #include "sha256.h"
 
@@ -65,7 +64,9 @@ static bool contains(const std::string& s, const std::string& sub) {
 }
 
 // Вызов UserInterface::parseArgs с подавлением вывода справки/ошибок.
-static bool parseArgs(const std::vector<std::string>& args, ServerConfig* out) {
+struct Parsed { std::string base, log; int port = 0; };
+
+static bool parseArgs(const std::vector<std::string>& args, Parsed* out) {
     std::vector<const char*> argv;
     argv.push_back("vcalc");
     for (const auto& a : args) argv.push_back(a.c_str());
@@ -76,7 +77,7 @@ static bool parseArgs(const std::vector<std::string>& args, ServerConfig* out) {
     bool r = ui.parseArgs((int)argv.size(), argv.data());
     std::cout.rdbuf(oldOut);
     std::cerr.rdbuf(oldErr);
-    if (out) *out = ui.getConfig();
+    if (out) { out->base = ui.getBaseFile(); out->log = ui.getLogFile(); out->port = ui.getPort(); }
     return r;
 }
 
@@ -454,14 +455,15 @@ int main() {
         { Logger l(p); l.logCritical(""); }
         return contains(readFile(p), "[CRITICAL] \n");
     });
-    std::cout << "\n[Классы UserInterface и ServerConfig]" << std::endl;
-    run(72, "ServerConfig: значения по умолчанию", []() -> bool {
-        ServerConfig c;
-        return c.getBaseFile() == "/etc/vcalc.conf" && c.getLogFile() == "/var/log/vcalc.log" && c.getPort() == 33333;
+    std::cout << "\n[Класс UserInterface]" << std::endl;
+    run(72, "UserInterface: значения по умолчанию до разбора", []() -> bool {
+        UserInterface ui;
+        return ui.getBaseFile() == "/etc/vcalc.conf" && ui.getLogFile() == "/var/log/vcalc.log" && ui.getPort() == 33333;
     });
-    run(73, "ServerConfig: пользовательские значения", []() -> bool {
-        ServerConfig c("b.conf", "l.log", 4000);
-        return c.getBaseFile() == "b.conf" && c.getLogFile() == "l.log" && c.getPort() == 4000;
+    run(73, "UserInterface: пользовательские значения после разбора", []() -> bool {
+        Parsed c;
+        bool ok = parseArgs({"-b", "b.conf", "-l", "l.log", "-p", "4000"}, &c);
+        return ok && c.base == "b.conf" && c.log == "l.log" && c.port == 4000;
     });
     run(74, "Запуск без параметров", []() -> bool {
         return !parseArgs({}, nullptr);
@@ -473,29 +475,29 @@ int main() {
         return !parseArgs({"--help"}, nullptr);
     });
     run(77, "Все параметры (короткие флаги)", []() -> bool {
-        ServerConfig c;
+        Parsed c;
         bool ok = parseArgs({"-b", "x.conf", "-l", "x.log", "-p", "9090"}, &c);
-        return ok && c.getBaseFile() == "x.conf" && c.getLogFile() == "x.log" && c.getPort() == 9090;
+        return ok && c.base == "x.conf" && c.log == "x.log" && c.port == 9090;
     });
     run(78, "Все параметры (длинные флаги)", []() -> bool {
-        ServerConfig c;
+        Parsed c;
         bool ok = parseArgs({"--base", "a.conf", "--log", "a.log", "--port", "44444"}, &c);
-        return ok && c.getBaseFile() == "a.conf" && c.getLogFile() == "a.log" && c.getPort() == 44444;
+        return ok && c.base == "a.conf" && c.log == "a.log" && c.port == 44444;
     });
     run(79, "Значения по умолчанию для необязательных параметров", []() -> bool {
-        ServerConfig c;
+        Parsed c;
         bool ok = parseArgs({"-p", "8080"}, &c);
-        return ok && c.getPort() == 8080 && c.getBaseFile() == "/etc/vcalc.conf" && c.getLogFile() == "/var/log/vcalc.log";
+        return ok && c.port == 8080 && c.base == "/etc/vcalc.conf" && c.log == "/var/log/vcalc.log";
     });
     run(80, "Порт на нижней границе", []() -> bool {
-        ServerConfig c;
+        Parsed c;
         bool ok = parseArgs({"-p", "1"}, &c);
-        return ok && c.getPort() == 1;
+        return ok && c.port == 1;
     });
     run(81, "Порт на верхней границе", []() -> bool {
-        ServerConfig c;
+        Parsed c;
         bool ok = parseArgs({"-p", "65535"}, &c);
-        return ok && c.getPort() == 65535;
+        return ok && c.port == 65535;
     });
     run(82, "Порт 0 вне диапазона", []() -> bool {
         return !parseArgs({"-p", "0"}, nullptr);

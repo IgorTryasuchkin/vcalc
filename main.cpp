@@ -16,11 +16,10 @@ static void onSignal(int) { g_running = 0; }
 int main(int argc, const char** argv) {
     UserInterface ui;
     if (!ui.parseArgs(argc, argv)) return argc < 2 ? 0 : 1;
-    ServerConfig cfg = ui.getConfig();
 
     std::unique_ptr<Logger> logger;
     try {
-        logger = std::make_unique<Logger>(cfg.getLogFile());
+        logger = std::make_unique<Logger>(ui.getLogFile());
     } catch (const std::exception& e) {
         std::cerr << "Critical: " << e.what() << std::endl;
         return 2;
@@ -28,13 +27,13 @@ int main(int argc, const char** argv) {
 
     ClientBase base;
     try {
-        base.load(cfg.getBaseFile());
+        base.load(ui.getBaseFile());
     } catch (const std::exception& e) {
         logger->logCritical(e.what());
         return 3;
     }
 
-    NetworkServer server(cfg.getPort());
+    NetworkServer server(ui.getPort());
     try {
         server.start();
     } catch (const std::exception& e) {

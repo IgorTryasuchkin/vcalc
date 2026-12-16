@@ -32,6 +32,8 @@ bool UserInterface::parseArgs(int argc, const char** argv) {
         std::cerr << "Error: port must be in range 1-65535\n";
         return false;
     }
-    config_ = ServerConfig(vm_["base"].as<std::string>(), vm_["log"].as<std::string>(), port);
+    baseFile_ = vm_["base"].as<std::string>();
+    logFile_ = vm_["log"].as<std::string>();
+    port_ = port;
     return true;
 }
